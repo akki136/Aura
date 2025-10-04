@@ -1,0 +1,166 @@
+<section class="whitelist-panel" aria-label="Whitelist management">
+  <header class="panel-header">
+    <div class="panel-heading">
+      <h2 class="panel-title">Whitelist</h2>
+      <p class="panel-description">Manage trusted IP addresses and subnets that are allowed to bypass filtering policies.</p>
+    </div>
+    <div class="panel-metrics" aria-live="polite">
+      <span class="metric-badge">Added: {{ entries.length }}</span>
+      <span class="metric-badge">Remaining: {{ remainingSlots }}</span>
+    </div>
+  </header>
+
+  <div class="alert error" *ngIf="errorMessage">{{ errorMessage }}</div>
+  <div class="alert success" *ngIf="successMessage">{{ successMessage }}</div>
+
+  <div class="form-card">
+    <div class="form-header">
+      <h3 class="form-title">{{ editingId ? 'Edit whitelist entry' : 'Add whitelist entry' }}</h3>
+      <span class="form-hint" *ngIf="limitReached && !editingId">The whitelist has reached the maximum of {{ whitelistService.maxEntries | number }} entries.</span>
+    </div>
+
+    <form [formGroup]="form" (ngSubmit)="onSubmit()" class="form-body">
+      <div class="form-grid">
+        <div class="form-field">
+          <label for="whitelistValue">IP address or subnet<span class="required-indicator">*</span></label>
+          <input
+            id="whitelistValue"
+            type="text"
+            formControlName="value"
+            [class.invalid]="valueControl?.invalid && (valueControl?.touched || valueControl?.dirty)"
+            placeholder="e.g. 192.168.1.4 or 2001:db8::/64"
+            [attr.aria-invalid]="valueControl?.invalid"
+            [attr.aria-required]="true"
+          />
+          <div class="field-error" *ngIf="valueControl?.errors && (valueControl?.touched || valueControl?.dirty)">
+            <ng-container *ngIf="valueControl?.errors?.['required']">Value is required.</ng-container>
+            <ng-container *ngIf="valueControl?.errors?.['whitespace']">Value cannot be empty.</ng-container>
+            <ng-container *ngIf="valueControl?.errors?.['invalidIp']">{{ valueControl?.errors?.['invalidIp'] }}</ng-container>
+            <ng-container *ngIf="valueControl?.errors?.['conflict']">{{ valueControl?.errors?.['conflict'] }}</ng-container>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label for="whitelistDescription">Description</label>
+          <input
+            id="whitelistDescription"
+            type="text"
+            formControlName="description"
+            maxlength="180"
+            placeholder="Optional context for admins"
+          />
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="submit" class="btn-primary" [disabled]="submitDisabled">
+          <span *ngIf="!isSaving">{{ editingId ? 'Update Entry' : 'Add Entry' }}</span>
+          <span class="loading-label" *ngIf="isSaving">Saving…</span>
+        </button>
+        <button type="button" class="btn-secondary" *ngIf="editingId" (click)="onCancelEdit()">Cancel</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="table-card">
+    <div class="table-heading">
+      <h3 class="table-title">Current whitelist entries</h3>
+      <span class="table-caption" aria-live="polite">Every change is synchronized with Spectra and Aegis (action code 1).</span>
+    </div>
+
+    <div class="table-wrapper" role="region" aria-live="polite" [attr.aria-busy]="isLoading">
+      <div class="loading-state" *ngIf="isLoading">
+        <div class="loading-bar" *ngFor="let skeleton of [1,2,3,4,5]"></div>
+      </div>
+
+      <table class="whitelist-table" *ngIf="!isLoading && entries.length > 0">
+        <thead>
+          <tr>
+            <th scope="col" class="address-column">Address</th>
+            <th scope="col" class="status-column">Status</th>
+            <th scope="col" class="timestamp-column">Last Updated</th>
+            <th scope="col" class="timestamp-column">Last Added</th>
+            <th scope="col" class="actions-header">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let entry of displayedEntries; trackBy: trackById">
+            <td class="cell-address" [attr.title]="entry.description || null">{{ entry.value }}</td>
+            <td class="status-cell">{{ getStatus(entry) }}</td>
+            <td class="timestamp-cell">{{ entry.updatedAt | date:'medium' }}</td>
+            <td class="timestamp-cell">{{ entry.createdAt | date:'medium' }}</td>
+            <td class="actions-cell">
+              <button type="button" class="icon-btn" (click)="onEdit(entry)" [attr.aria-label]="'Edit ' + entry.value">
+                <span class="icon-pencil"></span>
+              </button>
+              <button type="button" class="icon-btn danger" (click)="onRemove(entry)" [attr.aria-label]="'Remove ' + entry.value">
+                <span class="icon-trash"></span>
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="pagination-section" *ngIf="!isLoading && entries.length > 0">
+        <div class="pagination-left">
+          <div class="pagination-info">{{ getShowingText() }}</div>
+          <div class="page-size-selector" (click)="$event.stopPropagation()">
+            <div class="page-size-dropdown" (click)="togglePageSizeDropdown($event)">
+              <span class="page-size-text">{{ pageSize }} entries</span>
+              <svg class="dropdown-arrow" [class.open]="showPageSizeDropdown" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M7 10l5 5 5-5z" />
+              </svg>
+            </div>
+            <div class="page-size-menu" *ngIf="showPageSizeDropdown">
+              <div
+                *ngFor="let size of pageSizeOptions"
+                class="page-size-option"
+                [class.selected]="size === pageSize"
+                (click)="onPageSizeChange(size)"
+              >
+                {{ size }} entries
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pagination-controls">
+          <button class="pagination-btn first-last-btn" [disabled]="currentPage === 1" (click)="onFirstPage()" title="First page">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M18.41,16.59L13.82,12L18.41,7.41L17,6L11,12L17,18L18.41,16.59M6,6V18H8V6H6Z" />
+            </svg>
+          </button>
+          <button class="pagination-btn" [disabled]="currentPage === 1" (click)="onPreviousPage()" title="Previous page">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z" />
+            </svg>
+          </button>
+          <div class="page-numbers">
+            <button
+              *ngFor="let page of getPageNumbers()"
+              class="page-number"
+              [class.active]="page === currentPage"
+              (click)="onPageChange(page)"
+            >
+              {{ page }}
+            </button>
+          </div>
+          <button class="pagination-btn" [disabled]="currentPage === totalPages" (click)="onNextPage()" title="Next page">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z" />
+            </svg>
+          </button>
+          <button class="pagination-btn first-last-btn" [disabled]="currentPage === totalPages" (click)="onLastPage()" title="Last page">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M5.59,7.41L10.18,12L5.59,16.59L7,18L13,12L7,6L5.59,7.41M16,6V18H18V6H16Z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="empty-state" *ngIf="!isLoading && entries.length === 0">
+        <p>No whitelist entries yet. Add an IP address or subnet to start.</p>
+      </div>
+    </div>
+  </div>
+</section>
